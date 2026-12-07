@@ -18,9 +18,19 @@ def register(conn, sample):
 
 
 def lot_observations(conn, lot_code):
+    # 签认后的掉签罐整罐归入该批样本：认批读数在 confirmed 后并入训练视图。
     return conn.execute(
         """
-        SELECT t.* FROM bounce_observations t JOIN ball_cans b ON b.code=t.sample_can
-        WHERE b.lot=%s ORDER BY t.sample_can,t.open_minutes,t.humidity_pct LIMIT 500
-        """, (lot_code,),
+        SELECT t.sample_can, t.open_minutes, t.humidity_pct, t.rebound_cm,
+               t.test_ref, t.drop_height_cm FROM bounce_observations t
+        JOIN ball_cans b ON b.code = t.sample_can
+        WHERE b.lot = %s
+        UNION
+        SELECT c.can_code AS sample_can, d.open_minutes, d.humidity_pct, d.rebound_cm,
+               d.test_ref, d.drop_height_cm
+        FROM identification_drops d
+        JOIN can_identifications c ON c.id = d.identification_id
+        WHERE c.status = 'confirmed' AND c.confirmed_lot = %s
+        ORDER BY sample_can, open_minutes, humidity_pct LIMIT 500
+        """, (lot_code, lot_code),
     ).fetchall()

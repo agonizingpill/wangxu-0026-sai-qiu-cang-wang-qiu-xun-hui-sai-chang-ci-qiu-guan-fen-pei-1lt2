@@ -35,9 +35,15 @@ class LotInput(Input):
 
 class CanInput(Input):
     code: Code
-    lot: Code
+    lot: Code | None = None
     factory_seal: Code
     category: Category
+
+    @model_validator(mode="after")
+    def lot_required_for_match_stock(self):
+        if self.category == Category.STOCK and self.lot is None:
+            raise ValueError("Match-stock cans must carry a lot code; only lab samples may await identification")
+        return self
 
 
 class CertificateInput(Input):
@@ -91,3 +97,21 @@ class OpeningInput(Input):
 class IncidentInput(Input):
     incident_ref: Code
     reason: IncidentReason
+
+
+class IdentificationCaseInput(Input):
+    can_code: Code
+    candidate_lot_a: Code
+    candidate_lot_b: Code
+
+
+class IdentificationDropInput(Input):
+    open_minutes: int = Field(ge=0, le=240)
+    humidity_pct: int = Field(ge=0, le=100)
+    rebound_cm: float = Field(ge=50, le=250)
+    drop_height_cm: Literal[254]
+    test_ref: Code
+
+
+class IdentificationConfirmInput(Input):
+    lot: Code

@@ -21,6 +21,16 @@
 
 seed 预置三场地、三批号、罐封证书以及正常和塌软两组回弹校样。场次、见证和更换由 API 写入。
 
+## 掉签罐认批
+
+两批实验罐混放、其中一罐批签脱落时，先把该罐登记为批号留空的抽样罐，再开认批号案，指定甲、乙两个候选批号。落球登记的实测写在独立的 `identification_drops` 表，与批次训练表 `bounce_observations` 物理隔离：
+
+1. 每次落球按其开罐时长与湿度，分别在两个候选批号的同核高斯过程上求回弹均值与 95% 区间。
+2. 实测同时落入两批区间时，投给均值更近的批号；只落入一批则投该批；两批都不落、或超出该批实验包络的落球记为不可判定。
+3. 三次实测都落在两批区间、两次更靠近甲批时，建议甲批；可用票不足或票数相同则写 `pending`（待查），并逐次保留区间、距离与投票依据。
+4. 主管签认只能在两个候选批号之间选择，且不得违背已形成的多数票建议；待查时允许人工显式签认。两人同时提交不同批号时，行锁只放行先到的一笔，后到者收到 409。
+5. 签认前认批读数不进入任何批号训练；签认后回填球罐批号，整罐读数经合并视图归入该批样本。签认后晚到的落球跟随已签批号，并可按原罐查到签认批号与全部落球记录。
+
 ## 启动
 
 ```sh
@@ -33,6 +43,8 @@ docker compose exec -T backend python -m scripts.seed_demo
 `docker compose port gateway 80` 查询网关地址。`GET /health` 检查服务，`GET /openapi.json` 查请求契约。 `POST /auth/login` 接收 `username`、`password` 并返回 Bearer Token。演示账号是 `admin`、`operator`、`viewer`，对应密码为 `admin-wangxu-demo`、`operator-wangxu-demo`、`viewer-wangxu-demo`。
 
 值班人员从 `GET /ball-stock` 核对罐封，`POST /matches` 建场次，`POST /matches/{code}/lot-qualifications` 指定批号，轮询 `GET /jobs/{id}` 后由主管用 `POST /matches/{code}/sets/{set_number}/cans` 按盘发球。裁判填写领用记录的 `/opening` 和 `/incidents`。主管完成 `/replacement` 后，`GET /matches/{code}/consumption` 读该场消耗链。
+
+掉签罐由 `POST /identifications` 开案（候选甲、乙批号），`POST /identifications/{id}/drops` 录入落球登记的实测并即时重算建议，`GET /identifications/{id}` 读建议批号与逐次依据，主管经 `POST /identifications/{id}/confirmation` 签认；`GET /identifications/by-can/{can_code}` 按原罐追溯签认批号和全部落球记录。
 
 | 部件 | 职责 |
 |---|---|
@@ -49,7 +61,7 @@ docker compose exec -T backend python -m scripts.seed_demo
 
 至少三只抽样罐和 12 条固定落高读数，为开罐累计分钟及相对湿度拟合标准化特征。固定 RBF 与白噪声核训练高斯过程，求该场次的回弹均值与标准差。均值的 ±1.96 个模型标准差完整落在内部区间才建议领用。缺失试验、变量不独立或超过观测范围时保留拒绝，清晰区分物理开封证和批次模型。新增弹跳证据会使旧资格失效，保留该作业历史。
 
-`backend/domain/` 包含仓库、实验、赛事和现场消费，`backend/migrations/` 建领域记录。场地面、罐类别和换球原因在 `domain/contracts.py` 定义，对应迁移 010 和 030。MIT License，见 [LICENSE](LICENSE)。
+`backend/domain/` 包含仓库、实验、赛事和现场消费，`backend/migrations/` 建领域记录。场地面、罐类别和换球原因在 `domain/contracts.py` 定义，对应迁移 010 和 030；掉签罐认批的号案与认批落球由迁移 040 建表。MIT License，见 [LICENSE](LICENSE)。
 
 ## 目录结构
 
@@ -65,8 +77,11 @@ docker compose exec -T backend python -m scripts.seed_demo
 │   │   └── queue_worker.py      从 PostgreSQL 取任务，执行后记录结果并更新 Redis 心跳
 │   ├── domain/                  球罐库存、回弹抽检、场次领用与现场换球
 │   │   ├── routes.py            业务 API 的路由入口
-│   │   ├── bounce_lab.py        记录抽样罐的回弹观测
+│   │   ├── bounce_lab.py        记录抽样罐的回弹观测（含已签认认批读数的合并视图）
 │   │   ├── bounce_predictor.py  用台架观测估计比赛条件下的回弹
+│   │   ├── identification_predictor.py 双批号高斯过程投票，判定掉签罐归属
+│   │   ├── identification.py    认批号案、落球登记、签认与按原罐追溯
+│   │   ├── identification_routes.py 认批 HTTP 接口
 │   │   ├── allocations.py       按场次安排球罐领用
 │   │   ├── ball_changes.py      保存场边逐次换球记录
 │   │   ├── tasks.py             为 worker 注册本项目的异步任务
